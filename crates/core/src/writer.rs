@@ -5,7 +5,7 @@ use crate::devices::UsbDrive;
 use crate::{Error, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -120,6 +120,30 @@ pub fn copy_and_hash<R: Read, W: Write>(
     Ok(hasher.finalize().into())
 }
 
+/// Taille effacée en début et en fin de clé avant l'écriture (1 Mio).
+pub const WIPE: u64 = 1024 * 1024;
+
+/// Met à zéro le dernier Mio du disque. Une ancienne table GPT laisse une
+/// copie de secours dans les derniers secteurs : si on ne l'efface pas,
+/// le firmware UEFI la trouve, la croit valide et ignore la nouvelle image.
+/// Rufus fait le même nettoyage.
+pub fn wipe_tail<W: Write + Seek>(dst: &mut W, disk_size: u64, sector: u64, buf: &mut [u8]) -> Result<()> {
+    if disk_size < 2 * WIPE {
+        return Ok(());
+    }
+    let start = (disk_size - WIPE) / sector * sector;
+    dst.seek(SeekFrom::Start(start))?;
+    buf.fill(0);
+    let mut left = disk_size - start;
+    while left > 0 {
+        let n = (left as usize).min(buf.len());
+        dst.write_all(&buf[..n])?;
+        left -= n as u64;
+    }
+    dst.seek(SeekFrom::Start(0))?;
+    Ok(())
+}
+
 /// Relit `len` octets depuis `src` (lectures alignées) et renvoie leur SHA-256.
 pub fn hash_prefix<R: Read>(
     src: &mut R,
@@ -168,7 +192,6 @@ mod imp {
     use crate::win::*;
     use crate::hash::CHUNK;
     use std::fs::File;
-    use std::io::{Seek, SeekFrom};
     use std::time::Duration;
 
     pub fn write_image(
@@ -211,7 +234,8 @@ mod imp {
         let sector = current.sector_size as usize;
         let mut buf = AlignedBuf::new(CHUNK, sector.max(4096));
 
-        // 4. Écriture
+        // 4. Effacer l'ancienne GPT de secours en fin de clé, puis écrire
+        wipe_tail(&mut disk, current.size, sector as u64, buf.as_mut_slice())?;
         let digest = copy_and_hash(&mut src, &mut disk, len, sector, buf.as_mut_slice(), cancel, |d| {
             on_progress(Progress { phase: Phase::Writing, done: d, total: len })
         })?;
@@ -314,6 +338,18 @@ mod tests {
         )
         .unwrap();
         assert_ne!(check, digest);
+    }
+
+    #[test]
+    fn wipe_tail_clears_backup_gpt_only() {
+        let size = 4 * 1024 * 1024u64;
+        let mut disk = Cursor::new(vec![0xAAu8; size as usize]);
+        let mut buf = AlignedBuf::new(64 * 1024, 512);
+        wipe_tail(&mut disk, size, 512, buf.as_mut_slice()).unwrap();
+        let d = disk.get_ref();
+        assert!(d[(size - WIPE) as usize..].iter().all(|&b| b == 0));
+        assert!(d[..(size - WIPE) as usize].iter().all(|&b| b == 0xAA));
+        assert_eq!(disk.position(), 0);
     }
 
     #[test]
