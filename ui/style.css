@@ -103,3 +103,18 @@ footer { margin-top: auto; }
 #message.ok { color: var(--ok); }
 
 .soon { color: var(--muted); text-align: center; margin-top: 80px; }
+
+#why { margin-top: 6px; font-size: 13px; }
+#report-box { margin-top: 8px; }
+#report {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px;
+  font: 12px/1.5 Consolas, monospace;
+  white-space: pre-wrap;
+  user-select: text;
+  max-height: 180px;
+  overflow: auto;
+  margin: 0 0 8px;
+}

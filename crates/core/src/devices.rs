@@ -63,6 +63,12 @@ pub fn list_usb_drives() -> Result<Vec<UsbDrive>> {
     imp::list()
 }
 
+/// Rapport lisible de tous les disques vus par Windows et de la raison
+/// pour laquelle chacun est listé ou exclu (aide au dépannage).
+pub fn detection_report() -> Vec<String> {
+    imp::report()
+}
+
 /// Retrouve une clé par son numéro, ou `None` si elle a disparu.
 pub fn find(index: u32) -> Result<Option<UsbDrive>> {
     Ok(list_usb_drives()?.into_iter().find(|d| d.index == index))
@@ -77,6 +83,29 @@ mod imp {
     /// Nombre maximal de disques physiques sondés.
     const MAX_DRIVES: u32 = 32;
 
+    /// Types de bus acceptés : USB, carte SD, carte MMC.
+    const BUS_USB: u32 = BUS_TYPE_USB;
+    const BUS_SD: u32 = 0x0C;
+    const BUS_MMC: u32 = 0x0D;
+
+    /// Ce que Windows dit d'un disque physique, avant tout filtrage.
+    struct RawDisk {
+        index: u32,
+        path: String,
+        bus_type: u32,
+        removable: bool,
+        vendor: String,
+        model: String,
+        size: u64,
+        sector_size: u32,
+    }
+
+    impl RawDisk {
+        fn accepted(&self) -> bool {
+            matches!(self.bus_type, BUS_USB | BUS_SD | BUS_MMC) || self.removable
+        }
+    }
+
     pub fn list() -> Result<Vec<UsbDrive>> {
         let system_disk = system_disk_number();
         let mut out = Vec::new();
@@ -84,39 +113,97 @@ mod imp {
             if Some(index) == system_disk {
                 continue;
             }
-            if let Some(d) = probe(index) {
-                out.push(d);
+            if let Ok(d) = probe(index) {
+                if d.accepted() && d.size > 0 {
+                    out.push(UsbDrive {
+                        letters: letters_of(index),
+                        index: d.index,
+                        path: d.path,
+                        vendor: d.vendor,
+                        model: d.model,
+                        size: d.size,
+                        sector_size: d.sector_size,
+                    });
+                }
             }
         }
         Ok(out)
     }
 
-    fn probe(index: u32) -> Option<UsbDrive> {
+    pub fn report() -> Vec<String> {
+        let system_disk = system_disk_number();
+        let mut lines = vec![format!(
+            "Disque système : {}",
+            system_disk.map_or("introuvable".into(), |n| format!("PhysicalDrive{n}"))
+        )];
+        for index in 0..MAX_DRIVES {
+            match probe(index) {
+                Err(e) if e.starts_with("absent") => {}
+                Err(e) => lines.push(format!("PhysicalDrive{index} : erreur — {e}")),
+                Ok(d) => {
+                    let verdict = if Some(index) == system_disk {
+                        "exclu (disque système)"
+                    } else if d.size == 0 {
+                        "exclu (aucun support inséré)"
+                    } else if d.accepted() {
+                        "LISTÉ"
+                    } else {
+                        "exclu (disque interne)"
+                    };
+                    lines.push(format!(
+                        "PhysicalDrive{index} : {} {} — bus {} — amovible {} — {} — secteur {} o — {verdict}",
+                        d.vendor, d.model, bus_name(d.bus_type), if d.removable { "oui" } else { "non" },
+                        super::human_size(d.size), d.sector_size
+                    ));
+                }
+            }
+        }
+        lines
+    }
+
+    fn bus_name(b: u32) -> String {
+        match b {
+            0x01 => "SCSI".into(),
+            0x03 => "ATA".into(),
+            0x07 => "USB".into(),
+            0x0A => "SAS".into(),
+            0x0B => "SATA".into(),
+            0x0C => "SD".into(),
+            0x0D => "MMC".into(),
+            0x11 => "NVMe".into(),
+            other => format!("0x{other:02X}"),
+        }
+    }
+
+    fn probe(index: u32) -> std::result::Result<RawDisk, String> {
         let path = format!(r"\\.\PhysicalDrive{index}");
-        let f = open_query(&path).ok()?;
+        // Le droit de lecture est indispensable : IOCTL_DISK_GET_LENGTH_INFO
+        // exige FILE_READ_ACCESS. Sans lui, la taille ne peut pas être lue.
+        let f = match open_read(&path) {
+            Ok(f) => f,
+            Err(e) if e.raw_os_error() == Some(2) => return Err("absent".into()),
+            Err(_) => open_query(&path).map_err(|e| format!("ouverture impossible : {e}"))?,
+        };
 
         // STORAGE_PROPERTY_QUERY { StorageDeviceProperty, PropertyStandardQuery }
         let query = [0u8; 12];
         let mut desc = vec![0u8; 1024];
-        let n = ioctl(&f, IOCTL_STORAGE_QUERY_PROPERTY, &query, &mut desc).ok()?;
+        let n = ioctl(&f, IOCTL_STORAGE_QUERY_PROPERTY, &query, &mut desc).map_err(|e| e.to_string())?;
         if n < 36 {
-            return None;
+            return Err(format!("descripteur trop court ({n} o)"));
         }
         let desc = &desc[..n];
         // Décalages de STORAGE_DEVICE_DESCRIPTOR
+        let removable = desc[10] != 0;
         let bus_type = u32_at(desc, 28);
-        if bus_type != BUS_TYPE_USB {
-            return None;
-        }
         let vendor = cstr_at(desc, u32_at(desc, 12) as usize);
         let model = cstr_at(desc, u32_at(desc, 16) as usize);
 
         let mut len = [0u8; 8];
-        ioctl(&f, IOCTL_DISK_GET_LENGTH_INFO, &[], &mut len).ok()?;
-        let size = u64_at(&len, 0);
-        if size == 0 {
-            return None; // lecteur de cartes vide
-        }
+        let size = match ioctl(&f, IOCTL_DISK_GET_LENGTH_INFO, &[], &mut len) {
+            Ok(_) => u64_at(&len, 0),
+            Err(_) => 0, // lecteur de cartes vide, ou accès refusé
+        };
 
         // DISK_GEOMETRY : BytesPerSector à l'octet 20
         let mut geo = [0u8; 24];
@@ -125,15 +212,7 @@ mod imp {
             Err(_) => 512,
         };
 
-        Some(UsbDrive {
-            index,
-            path,
-            vendor,
-            model,
-            size,
-            sector_size,
-            letters: letters_of(index),
-        })
+        Ok(RawDisk { index, path, bus_type, removable, vendor, model, size, sector_size })
     }
 
     /// Numéro de disque physique d'un volume (« C: »).
@@ -165,6 +244,10 @@ mod imp {
     /// Hors Windows : aucune clé (permet de développer l'interface ailleurs).
     pub fn list() -> Result<Vec<UsbDrive>> {
         Ok(Vec::new())
+    }
+
+    pub fn report() -> Vec<String> {
+        vec!["Détection des disques disponible uniquement sous Windows.".into()]
     }
 }
 

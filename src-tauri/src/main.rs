@@ -50,6 +50,15 @@ fn list_drives() -> Result<Vec<DriveView>, String> {
 }
 
 #[tauri::command]
+fn disk_report() -> String {
+    build_report()
+}
+
+fn build_report() -> String {
+    titus_core::devices::detection_report().join("\n")
+}
+
+#[tauri::command]
 fn image_info(path: String) -> Result<ImageInfo, String> {
     let p = PathBuf::from(&path);
     let meta = std::fs::metadata(&p).map_err(|e| format!("fichier illisible : {e}"))?;
@@ -106,7 +115,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![list_drives, image_info, start_write, cancel_write])
+        .invoke_handler(tauri::generate_handler![list_drives, disk_report, image_info, start_write, cancel_write])
         .run(tauri::generate_context!())
         .expect("impossible de lancer Titus");
 }

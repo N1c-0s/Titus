@@ -79,6 +79,11 @@ pub fn open_query(path: &str) -> std::io::Result<File> {
         .open(path)
 }
 
+/// Ouvre un périphérique en lecture seule (requis pour lire la taille).
+pub fn open_read(path: &str) -> std::io::Result<File> {
+    OpenOptions::new().read(true).share_mode(FILE_SHARE_READ_WRITE).open(path)
+}
+
 /// Ouvre un périphérique en lecture/écriture.
 pub fn open_rw(path: &str, flags: u32) -> std::io::Result<File> {
     OpenOptions::new()

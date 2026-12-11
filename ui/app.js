@@ -38,16 +38,28 @@ async function refreshDrives() {
   if (state.drives.length === 0) {
     select.append(new Option("Aucune clé USB détectée", ""));
     $("drive-hint").textContent = "Branche une clé : elle apparaîtra automatiquement.";
+    $("why").hidden = false;
   } else {
     for (const d of state.drives) select.append(new Option(d.label, String(d.index)));
     if (state.drives.some((d) => String(d.index) === previous)) select.value = previous;
     $("drive-hint").textContent = "";
+    $("why").hidden = true;
   }
   updateStart();
 }
 
 function selectedDrive() {
   return state.drives.find((d) => String(d.index) === $("drive").value) ?? null;
+}
+
+async function showReport() {
+  $("report").textContent = "Analyse des disques…";
+  $("report-box").hidden = false;
+  try {
+    $("report").textContent = await invoke("disk_report");
+  } catch (e) {
+    $("report").textContent = String(e);
+  }
 }
 
 // ---------- Image ----------
@@ -189,6 +201,12 @@ for (const tab of document.querySelectorAll(".tab")) {
 // ---------- Branchements ----------
 
 $("refresh").addEventListener("click", refreshDrives);
+$("why").addEventListener("click", showReport);
+$("copy-report").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($("report").textContent);
+  $("copy-report").textContent = "Copié ✔";
+  setTimeout(() => ($("copy-report").textContent = "Copier le rapport"), 1500);
+});
 $("drive").addEventListener("change", updateStart);
 $("browse").addEventListener("click", browse);
 $("image-clear").addEventListener("click", clearImage);
