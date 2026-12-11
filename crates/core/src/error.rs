@@ -26,6 +26,9 @@ pub enum Error {
     #[error("vérification échouée : le contenu relu ne correspond pas à l'image")]
     VerifyFailed,
 
+    #[error("{0}")]
+    VerifyMismatch(String),
+
     #[error("opération annulée")]
     Cancelled,
 

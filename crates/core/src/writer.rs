@@ -171,6 +171,87 @@ pub fn hash_prefix<R: Read>(
     Ok(hasher.finalize().into())
 }
 
+/// Différences trouvées entre l'image et la clé relue.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Mismatch {
+    /// Nombre d'octets différents
+    pub bytes: u64,
+    /// Décalage du premier et du dernier octet différent
+    pub first: u64,
+    pub last: u64,
+    /// Nombre de blocs de 1 Mio touchés
+    pub chunks: u64,
+}
+
+impl Mismatch {
+    /// Seuls les 4 octets de « signature de disque » du MBR (0x1B8) diffèrent :
+    /// Windows les écrit lui-même quand il découvre un disque. Sans effet
+    /// sur le démarrage.
+    pub fn only_disk_signature(&self) -> bool {
+        self.bytes > 0 && self.first >= 0x1B8 && self.last < 0x1BC
+    }
+
+    pub fn describe(&self) -> String {
+        use crate::devices::human_size;
+        let mut msg = format!(
+            "vérification échouée : {} octets différents, du décalage {} (0x{:X}) au décalage {} (0x{:X}), sur {} bloc(s) de 1 Mio.",
+            self.bytes, human_size(self.first), self.first, human_size(self.last), self.last, self.chunks
+        );
+        let gib = 1u64 << 30;
+        if self.first >= gib && self.first % (256 << 20) == 0 {
+            msg.push_str(
+                " Les erreurs commencent pile sur une frontière ronde : signe typique d'une clé \
+                 contrefaite dont la vraie capacité est plus petite que celle annoncée.",
+            );
+        }
+        msg
+    }
+}
+
+/// Compare `len` octets de l'image et de la clé, bloc par bloc.
+pub fn compare<R1: Read, R2: Read>(
+    image: &mut R1,
+    disk: &mut R2,
+    len: u64,
+    sector: usize,
+    disk_buf: &mut [u8],
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(u64),
+) -> Result<Mismatch> {
+    let mut img_buf = vec![0u8; disk_buf.len()];
+    let mut m = Mismatch::default();
+    let mut done: u64 = 0;
+    while done < len {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        let useful = ((len - done) as usize).min(disk_buf.len());
+        let a = read_full(image, &mut img_buf[..useful])?;
+        let b = read_full(disk, &mut disk_buf[..round_up(useful, sector)])?;
+        if a < useful || b < useful {
+            return Err(Error::VerifyFailed);
+        }
+        let mut touched = false;
+        for (i, (x, y)) in img_buf[..useful].iter().zip(&disk_buf[..useful]).enumerate() {
+            if x != y {
+                let off = done + i as u64;
+                if m.bytes == 0 {
+                    m.first = off;
+                }
+                m.last = off;
+                m.bytes += 1;
+                touched = true;
+            }
+        }
+        if touched {
+            m.chunks += 1;
+        }
+        done += useful as u64;
+        on_progress(done);
+    }
+    Ok(m)
+}
+
 /// Écrit `image` sur la clé `expected`, puis vérifie si demandé.
 ///
 /// La clé est ré-identifiée juste avant l'écriture : si elle a été
@@ -263,12 +344,14 @@ mod imp {
 
         // 5. Vérification
         if opts.verify {
+            let _ = digest; // l'empreinte de l'image reste calculée pour l'affichage futur
             disk.seek(SeekFrom::Start(0))?;
-            let check = hash_prefix(&mut disk, len, sector, buf.as_mut_slice(), cancel, |d| {
+            src.seek(SeekFrom::Start(0))?;
+            let m = compare(&mut src, &mut disk, len, sector, buf.as_mut_slice(), cancel, |d| {
                 on_progress(Progress { phase: Phase::Verifying, done: d, total: len })
             })?;
-            if check != digest {
-                return Err(Error::VerifyFailed);
+            if m.bytes > 0 && !m.only_disk_signature() {
+                return Err(Error::VerifyMismatch(m.describe()));
             }
         }
 
@@ -370,6 +453,38 @@ mod tests {
         assert!(d[(size - WIPE) as usize..].iter().all(|&b| b == 0));
         assert!(d[..(size - WIPE) as usize].iter().all(|&b| b == 0xAA));
         assert_eq!(disk.position(), 0);
+    }
+
+    #[test]
+    fn compare_locates_differences() {
+        let img = vec![5u8; 3 * 1024];
+        let mut disk = img.clone();
+        disk[2000] = 0;
+        disk[2003] = 0;
+        let mut buf = AlignedBuf::new(1024, 512);
+        let cancel = AtomicBool::new(false);
+        let m = compare(&mut Cursor::new(&img), &mut Cursor::new(&disk), 3072, 512,
+            buf.as_mut_slice(), &cancel, |_| {}).unwrap();
+        assert_eq!((m.bytes, m.first, m.last, m.chunks), (2, 2000, 2003, 1));
+        assert!(!m.only_disk_signature());
+    }
+
+    #[test]
+    fn windows_disk_signature_is_tolerated() {
+        let img = vec![0u8; 1024];
+        let mut disk = img.clone();
+        disk[0x1B8..0x1BC].copy_from_slice(&[1, 2, 3, 4]);
+        let mut buf = AlignedBuf::new(1024, 512);
+        let cancel = AtomicBool::new(false);
+        let m = compare(&mut Cursor::new(&img), &mut Cursor::new(&disk), 1024, 512,
+            buf.as_mut_slice(), &cancel, |_| {}).unwrap();
+        assert!(m.only_disk_signature());
+    }
+
+    #[test]
+    fn fake_capacity_hint() {
+        let m = Mismatch { bytes: 10, first: 2 << 30, last: (2 << 30) + 9, chunks: 1 };
+        assert!(m.describe().contains("contrefaite"));
     }
 
     #[test]
