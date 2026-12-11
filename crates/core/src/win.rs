@@ -21,6 +21,7 @@ pub const IOCTL_DISK_UPDATE_PROPERTIES: u32 = 0x0007_0140;
 pub const FSCTL_LOCK_VOLUME: u32 = 0x0009_0018;
 pub const FSCTL_DISMOUNT_VOLUME: u32 = 0x0009_0020;
 pub const FSCTL_ALLOW_EXTENDED_DASD_IO: u32 = 0x0009_0083;
+pub const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 
 pub const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
 pub const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
@@ -43,6 +44,47 @@ extern "system" {
         returned: *mut u32,
         overlapped: *mut c_void,
     ) -> i32;
+    fn FindFirstVolumeW(name: *mut u16, len: u32) -> *mut c_void;
+    fn FindNextVolumeW(h: *mut c_void, name: *mut u16, len: u32) -> i32;
+    fn FindVolumeClose(h: *mut c_void) -> i32;
+}
+
+/// Tous les volumes du système, sous la forme \\?\Volume{GUID}
+/// (sans la barre finale, pour pouvoir ouvrir le volume lui-même).
+/// Contrairement aux lettres de lecteur, cette liste inclut les volumes
+/// sans lettre, comme la partition EFI d'une ISO hybride.
+pub fn all_volumes() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut buf = [0u16; 260];
+    // SAFETY : tampon de 260 caractères passé avec sa taille ; handle fermé.
+    unsafe {
+        let h = FindFirstVolumeW(buf.as_mut_ptr(), buf.len() as u32);
+        if h as isize == -1 {
+            return out;
+        }
+        loop {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let name = String::from_utf16_lossy(&buf[..end]);
+            out.push(name.trim_end_matches('\\').to_string());
+            if FindNextVolumeW(h, buf.as_mut_ptr(), buf.len() as u32) == 0 {
+                break;
+            }
+        }
+        FindVolumeClose(h);
+    }
+    out
+}
+
+/// Numéros des disques physiques sur lesquels repose un volume.
+pub fn volume_disks(volume: &File) -> Vec<u32> {
+    let mut out = [0u8; 8 + 24 * 8];
+    match ioctl(volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], &mut out) {
+        Ok(_) => {
+            let n = (u32_at(&out, 0) as usize).min(8);
+            (0..n).map(|i| u32_at(&out, 8 + i * 24)).collect()
+        }
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Envoie un IOCTL et renvoie le nombre d'octets écrits dans `out`.

@@ -217,9 +217,19 @@ mod imp {
 
         // 2. Verrouiller et démonter chaque volume ; les handles restent
         //    ouverts jusqu'à la fin pour que Windows ne remonte rien.
+        //    On parcourt TOUS les volumes (pas seulement ceux qui ont une
+        //    lettre) : Windows refuse d'écrire (erreur 5) sur les secteurs
+        //    d'un volume encore monté, par ex. la partition EFI sans lettre
+        //    laissée par une précédente ISO hybride.
         let mut volumes = Vec::new();
-        for letter in &current.letters {
-            let v = open_rw(&format!(r"\\.\{letter}"), 0)?;
+        for name in all_volumes() {
+            let Ok(probe) = open_query(&name) else { continue };
+            if !volume_disks(&probe).contains(&current.index) {
+                continue;
+            }
+            drop(probe);
+            let v = open_rw(&name, 0)
+                .map_err(|e| Error::Os(format!("ouverture du volume {name} impossible : {e}")))?;
             lock_with_retry(&v)?;
             let _ = ioctl(&v, FSCTL_DISMOUNT_VOLUME, &[], &mut []);
             volumes.push(v);
@@ -236,8 +246,18 @@ mod imp {
 
         // 4. Effacer l'ancienne GPT de secours en fin de clé, puis écrire
         wipe_tail(&mut disk, current.size, sector as u64, buf.as_mut_slice())?;
+        let mut written = 0u64;
         let digest = copy_and_hash(&mut src, &mut disk, len, sector, buf.as_mut_slice(), cancel, |d| {
+            written = d;
             on_progress(Progress { phase: Phase::Writing, done: d, total: len })
+        })
+        .map_err(|e| match e {
+            Error::Io(io) => Error::Os(format!(
+                "Windows a refusé l'écriture après {} : {io}. \
+                 Ferme l'Explorateur et tout programme qui utilise la clé, puis réessaie.",
+                crate::devices::human_size(written)
+            )),
+            other => other,
         })?;
         disk.sync_all()?; // FlushFileBuffers
 
