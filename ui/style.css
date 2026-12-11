@@ -123,3 +123,14 @@ footer { margin-top: auto; }
 .boot { font-size: 13px; margin-top: 4px; }
 .boot.good { color: var(--ok); }
 .boot.bad { color: var(--danger); font-weight: 600; }
+
+.tab-body { display: flex; flex-direction: column; gap: 18px; }
+label.radio { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; margin-bottom: 10px; }
+label.radio input { margin-top: 4px; }
+.warn { color: var(--danger); margin: 0; font-size: 13px; }
+#diag-verdict { font-weight: 600; margin: 0 0 8px; }
+#diag-verdict.ok { color: var(--ok); }
+#diag-verdict.degraded, #diag-verdict.fake { color: var(--danger); }
+#diag-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+#diag-table td { padding: 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+#diag-table td:first-child { color: var(--muted); width: 45%; }

@@ -13,12 +13,13 @@
       <button class="tab active" data-tab="write">Écrire</button>
       <button class="tab" data-tab="soon" title="Jalon 4">Multiboot</button>
       <button class="tab" data-tab="soon" title="Jalon 3">Catalogue</button>
-      <button class="tab" data-tab="soon" title="Jalon 5">Diagnostic</button>
+      <button class="tab" data-tab="diag">Diagnostic</button>
     </nav>
   </header>
 
-  <main id="tab-write">
-    <section>
+  <main>
+    <!-- Clé : commune aux onglets Écrire et Diagnostic -->
+    <section id="drive-section">
       <label for="drive">Clé USB</label>
       <div class="row">
         <select id="drive"></select>
@@ -32,32 +33,56 @@
       </div>
     </section>
 
-    <section>
-      <label>Image (ISO ou IMG)</label>
-      <div id="drop" class="drop">
-        <div id="image-empty">
-          Glisse une image ici<br /><small>ou</small><br />
-          <button id="browse">Parcourir…</button>
+    <!-- Onglet Écrire -->
+    <div id="tab-write" class="tab-body">
+      <section>
+        <label>Image (ISO ou IMG)</label>
+        <div id="drop" class="drop">
+          <div id="image-empty">
+            Glisse une image ici<br /><small>ou</small><br />
+            <button id="browse">Parcourir…</button>
+          </div>
+          <div id="image-chosen" hidden>
+            <strong id="image-name"></strong>
+            <span id="image-size" class="hint"></span>
+            <span id="image-boot" class="boot"></span>
+            <button id="image-clear" class="link">Changer</button>
+          </div>
         </div>
-        <div id="image-chosen" hidden>
-          <strong id="image-name"></strong>
-          <span id="image-size" class="hint"></span>
-          <span id="image-boot" class="boot"></span>
-          <button id="image-clear" class="link">Changer</button>
-        </div>
-      </div>
-    </section>
+      </section>
+      <section>
+        <label class="check"><input type="checkbox" id="verify" checked /> Vérifier après écriture</label>
+      </section>
+    </div>
 
-    <section>
-      <label class="check"><input type="checkbox" id="verify" checked /> Vérifier après écriture (SHA-256)</label>
-    </section>
+    <!-- Onglet Diagnostic -->
+    <div id="tab-diag" class="tab-body" hidden>
+      <section>
+        <label>Type de test</label>
+        <label class="radio"><input type="radio" name="mode" value="quick" checked />
+          <span><strong>Rapide</strong> — environ 500 zones réparties sur toute la clé.
+          Repère les clés contrefaites et les grosses pannes en quelques minutes.</span></label>
+        <label class="radio"><input type="radio" name="mode" value="full" />
+          <span><strong>Complet</strong> — toute la clé, bloc par bloc.
+          Repère chaque zone défectueuse. Compte 10 à 30 min pour 8 Go.</span></label>
+      </section>
+      <p class="warn">⚠ Le test efface tout le contenu de la clé.</p>
+      <section id="diag-result" hidden>
+        <p id="diag-verdict"></p>
+        <table id="diag-table"></table>
+      </section>
+    </div>
+
+    <div id="tab-soon" class="tab-body" hidden>
+      <p class="soon">Cette fonction arrive dans un prochain jalon.<br />Voir la feuille de route du projet.</p>
+    </div>
 
     <section id="progress-box" hidden>
       <div class="progress"><div id="bar"></div></div>
       <p id="status" class="hint"></p>
     </section>
 
-    <footer>
+    <footer id="actions">
       <p id="message" role="status"></p>
       <div class="row end">
         <button id="cancel" hidden>Annuler</button>
@@ -65,10 +90,6 @@
         <button id="start" class="primary" disabled>Démarrer</button>
       </div>
     </footer>
-  </main>
-
-  <main id="tab-soon" hidden>
-    <p class="soon">Cette fonction arrive dans un prochain jalon.<br />Voir la feuille de route du projet.</p>
   </main>
 
   <script src="app.js"></script>

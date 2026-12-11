@@ -1,6 +1,7 @@
 // Pas de console noire en version finale.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use titus_core::diag::{diagnose, DiagMode};
 use titus_core::{devices::human_size, list_usb_drives, verify_image, write_image, Phase, Progress, UsbDrive, WriteOptions};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -41,6 +42,8 @@ struct ImageInfo {
 struct Finished {
     ok: bool,
     error: Option<String>,
+    /// Rapport de diagnostic, le cas échéant
+    report: Option<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -86,7 +89,9 @@ fn image_info(path: String) -> Result<ImageInfo, String> {
 /// envoyées à l'interface sous forme d'événements.
 fn run_job<F>(app: AppHandle, state: &AppState, job: F) -> Result<(), String>
 where
-    F: FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> titus_core::Result<()> + Send + 'static,
+    F: FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> titus_core::Result<Option<serde_json::Value>>
+        + Send
+        + 'static,
 {
     if state.busy.swap(true, Ordering::SeqCst) {
         return Err("une opération est déjà en cours".into());
@@ -110,8 +115,8 @@ where
         let result = job(&cancel, &mut emit);
         busy.store(false, Ordering::SeqCst);
         let msg = match result {
-            Ok(()) => Finished { ok: true, error: None },
-            Err(e) => Finished { ok: false, error: Some(e.to_string()) },
+            Ok(report) => Finished { ok: true, error: None, report },
+            Err(e) => Finished { ok: false, error: Some(e.to_string()), report: None },
         };
         let _ = app.emit("write-finished", msg);
     });
@@ -128,13 +133,22 @@ fn start_write(
 ) -> Result<(), String> {
     run_job(app, &state, move |cancel, emit| {
         write_image(&drive, std::path::Path::new(&image), WriteOptions { verify }, cancel, |p| emit(p))
+            .map(|_| None)
     })
 }
 
 #[tauri::command]
 fn start_verify(app: AppHandle, state: State<'_, AppState>, drive: UsbDrive, image: String) -> Result<(), String> {
     run_job(app, &state, move |cancel, emit| {
-        verify_image(&drive, std::path::Path::new(&image), cancel, |p| emit(p))
+        verify_image(&drive, std::path::Path::new(&image), cancel, |p| emit(p)).map(|_| None)
+    })
+}
+
+#[tauri::command]
+fn start_diag(app: AppHandle, state: State<'_, AppState>, drive: UsbDrive, mode: DiagMode) -> Result<(), String> {
+    run_job(app, &state, move |cancel, emit| {
+        let report = diagnose(&drive, mode, cancel, |p| emit(p))?;
+        Ok(Some(serde_json::to_value(report).expect("rapport sérialisable")))
     })
 }
 
@@ -147,7 +161,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![list_drives, disk_report, image_info, start_write, start_verify, cancel_write])
+        .invoke_handler(tauri::generate_handler![list_drives, disk_report, image_info, start_write, start_verify, start_diag, cancel_write])
         .run(tauri::generate_context!())
         .expect("impossible de lancer Titus");
 }

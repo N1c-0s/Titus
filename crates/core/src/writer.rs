@@ -286,7 +286,7 @@ pub fn write_image(
 }
 
 #[cfg(windows)]
-mod imp {
+pub(crate) mod imp {
     use super::*;
     use crate::devices;
     use crate::win::*;
@@ -294,25 +294,21 @@ mod imp {
     use std::fs::File;
     use std::time::Duration;
 
-    pub fn write_image(
-        expected: &UsbDrive,
-        image: &Path,
-        opts: WriteOptions,
-        cancel: &AtomicBool,
-        mut on_progress: impl FnMut(Progress),
-    ) -> Result<()> {
-        on_progress(Progress { phase: Phase::Preparing, done: 0, total: 0 });
+    /// Clé ouverte en exclusivité : volumes verrouillés et démontés,
+    /// disque physique ouvert sans cache. Les volumes restent verrouillés
+    /// tant que la structure vit.
+    pub(crate) struct Exclusive {
+        pub drive: UsbDrive,
+        pub volumes: Vec<File>,
+        pub disk: File,
+    }
 
+    /// Revérifie l'identité de la clé puis l'ouvre en exclusivité.
+    pub(crate) fn open_exclusive(expected: &UsbDrive) -> Result<Exclusive> {
         // 1. Garde-fou : la clé est-elle toujours la même ?
         let current = devices::find(expected.index)?.ok_or(Error::DriveNotFound(expected.index))?;
         if !current.same_identity(expected) {
             return Err(Error::DriveChanged);
-        }
-
-        let mut src = File::open(image)?;
-        let len = src.metadata()?.len();
-        if len > current.size {
-            return Err(Error::ImageTooLarge { image: len, drive: current.size });
         }
 
         // 2. Verrouiller et démonter chaque volume ; les handles restent
@@ -336,10 +332,28 @@ mod imp {
         }
 
         // 3. Ouvrir le disque physique sans cache.
-        let mut disk = open_rw(&current.path, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH)?;
+        let disk = open_rw(&current.path, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH)?;
         let _ = ioctl(&disk, FSCTL_ALLOW_EXTENDED_DASD_IO, &[], &mut []);
-        // Échec non bloquant : l'image écrase de toute façon la table.
+        // Échec non bloquant : le contenu est de toute façon écrasé.
         let _ = ioctl(&disk, IOCTL_DISK_DELETE_DRIVE_LAYOUT, &[], &mut []);
+        Ok(Exclusive { drive: current, volumes, disk })
+    }
+
+    pub fn write_image(
+        expected: &UsbDrive,
+        image: &Path,
+        opts: WriteOptions,
+        cancel: &AtomicBool,
+        mut on_progress: impl FnMut(Progress),
+    ) -> Result<()> {
+        on_progress(Progress { phase: Phase::Preparing, done: 0, total: 0 });
+
+        let mut src = File::open(image)?;
+        let len = src.metadata()?.len();
+        if len > expected.size {
+            return Err(Error::ImageTooLarge { image: len, drive: expected.size });
+        }
+        let Exclusive { drive: current, volumes, mut disk } = open_exclusive(expected)?;
 
         let sector = current.sector_size as usize;
         let mut buf = AlignedBuf::new(CHUNK, sector.max(4096));

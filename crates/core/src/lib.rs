@@ -4,6 +4,7 @@
 //! plus tard par une version en ligne de commande.
 
 pub mod devices;
+pub mod diag;
 pub mod error;
 pub mod hash;
 pub mod iso;

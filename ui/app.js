@@ -16,6 +16,8 @@ const state = {
   image: null, // { path, name, size, sizeText }
   busy: false,
   startedAt: 0,
+  tab: "write", // "write" | "diag" | "soon"
+  job: null, // "write" | "verify" | "diag"
 };
 
 // ---------- Clés USB ----------
@@ -99,6 +101,14 @@ async function browse() {
 
 function updateStart() {
   const d = selectedDrive();
+  if (state.tab === "diag") {
+    $("start").textContent = "Lancer le test";
+    $("start").disabled = state.busy || !d;
+    $("verify-only").hidden = true;
+    return;
+  }
+  $("start").textContent = "Démarrer";
+  $("verify-only").hidden = false;
   let reason = "";
   if (state.image && d && state.image.size > d.size) reason = "L'image est plus grande que la clé.";
   $("start").disabled = state.busy || !d || !state.image || !!reason;
@@ -106,7 +116,35 @@ function updateStart() {
   if (reason) showMessage(reason, "error");
 }
 
+/** Double confirmation pour les disques de grande taille. */
+async function confirmBigDrive(d) {
+  if (d.size <= BIG_DRIVE) return true;
+  return ask(
+    `Ce disque fait ${d.sizeText} : c'est inhabituel pour une clé USB, il s'agit peut-être d'un disque dur externe.\n\nEs-tu certain de vouloir l'effacer ?`,
+    { title: "Disque de grande taille", kind: "warning", okLabel: "Oui, effacer", cancelLabel: "Annuler" },
+  );
+}
+
+/** L'objet envoyé au cœur Rust, qui revérifie l'identité de la clé. */
+function driveForCore(d) {
+  const { label, sizeText, ...drive } = d;
+  return drive;
+}
+
+async function launch(job, command, args) {
+  state.job = job;
+  setBusy(true);
+  showMessage("");
+  try {
+    await invoke(command, args);
+  } catch (e) {
+    setBusy(false);
+    showMessage(String(e), "error");
+  }
+}
+
 async function start() {
+  if (state.tab === "diag") return startDiag();
   const d = selectedDrive();
   if (!d || !state.image) return;
 
@@ -124,40 +162,69 @@ async function start() {
   );
   if (!sure) return;
 
-  if (d.size > BIG_DRIVE) {
-    const reallySure = await ask(
-      `Ce disque fait ${d.sizeText} : c'est inhabituel pour une clé USB, il s'agit peut-être d'un disque dur externe.\n\nEs-tu certain de vouloir l'effacer ?`,
-      { title: "Disque de grande taille", kind: "warning", okLabel: "Oui, effacer", cancelLabel: "Annuler" },
-    );
-    if (!reallySure) return;
-  }
+  if (!(await confirmBigDrive(d))) return;
 
-  // On envoie l'objet tel qu'il a été listé : le cœur Rust revérifie
-  // l'identité de la clé (numéro, taille, modèle) juste avant d'écrire.
-  const { label, sizeText, ...drive } = d;
-  setBusy(true);
-  showMessage("");
-  try {
-    await invoke("start_write", { drive, image: state.image.path, verify: $("verify").checked });
-  } catch (e) {
-    setBusy(false);
-    showMessage(String(e), "error");
-  }
+  launch("write", "start_write", { drive: driveForCore(d), image: state.image.path, verify: $("verify").checked });
 }
 
 async function verifyOnly() {
   const d = selectedDrive();
   if (!d || !state.image) return;
-  const { label, sizeText, ...drive } = d;
-  setBusy(true);
-  showMessage("");
-  state.verifyOnly = true;
-  try {
-    await invoke("start_verify", { drive, image: state.image.path });
-  } catch (e) {
-    setBusy(false);
-    showMessage(String(e), "error");
+  launch("verify", "start_verify", { drive: driveForCore(d), image: state.image.path });
+}
+
+// ---------- Diagnostic ----------
+
+async function startDiag() {
+  const d = selectedDrive();
+  if (!d) return;
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  const sure = await ask(
+    `Le test va écrire sur toute la clé « ${d.label} » : tout son contenu sera effacé.\n\nContinuer ?`,
+    { title: "Tester la clé ?", kind: "warning", okLabel: "Effacer et tester", cancelLabel: "Annuler" },
+  );
+  if (!sure) return;
+  if (!(await confirmBigDrive(d))) return;
+  $("diag-result").hidden = true;
+  launch("diag", "start_diag", { drive: driveForCore(d), mode });
+}
+
+function sizeFr(bytes) {
+  const units = ["o", "Ko", "Mo", "Go", "To"];
+  let v = bytes;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
   }
+  return u === 0 ? `${bytes} o` : `${v.toFixed(1).replace(".", ",")} ${units[u]}`;
+}
+
+function renderDiag(r) {
+  $("diag-verdict").textContent = r.verdict;
+  $("diag-verdict").className = r.status;
+  const speed = (b) => `${(b / 1024 ** 2).toFixed(1).replace(".", ",")} Mo/s`;
+  const rows = [
+    ["Capacité annoncée", sizeFr(r.size)],
+    ["Capacité réelle", r.realCapacity != null ? `≈ ${sizeFr(r.realCapacity)}` : "conforme"],
+    ["Blocs de 1 Mio testés", String(r.testedBlocks)],
+    ["Blocs défectueux", String(r.badBlocks)],
+    ["Vitesse d'écriture", speed(r.writeSpeed)],
+    ["Vitesse de lecture", speed(r.readSpeed)],
+  ];
+  if (r.badRanges.length) {
+    rows.push(["Zones défectueuses", r.badRanges.map(([a, b]) => `${sizeFr(a)} → ${sizeFr(b)}`).join("\n")]);
+  }
+  const table = $("diag-table");
+  table.innerHTML = "";
+  for (const [k, v] of rows) {
+    const tr = table.insertRow();
+    tr.insertCell().textContent = k;
+    const td = tr.insertCell();
+    td.textContent = v;
+    td.style.whiteSpace = "pre-line";
+  }
+  $("diag-result").hidden = false;
 }
 
 function setBusy(busy) {
@@ -166,6 +233,7 @@ function setBusy(busy) {
   $("progress-box").hidden = !busy;
   $("cancel").hidden = !busy;
   for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only"]) $(id).disabled = busy;
+  document.querySelectorAll('input[name="mode"]').forEach((r) => (r.disabled = busy));
   if (busy) {
     $("bar").style.width = "0%";
     $("status").textContent = "Préparation…";
@@ -192,20 +260,28 @@ function onProgress({ phase, done, total }) {
   const speed = elapsed > 0 ? done / elapsed : 0;
   const eta = speed > 0 ? (total - done) / speed : NaN;
   const mbps = (speed / 1024 ** 2).toFixed(1).replace(".", ",");
-  const label = { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" }[phase];
+  const labels =
+    state.job === "diag"
+      ? { preparing: "Préparation", writing: "Écriture des blocs de test", verifying: "Relecture", done: "Terminé" }
+      : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
+  const label = labels[phase];
   $("status").textContent =
     phase === "writing" || phase === "verifying"
       ? `${label} — ${pct.toFixed(0)} % — ${mbps} Mo/s — reste ${formatDuration(eta)}`
       : `${label}…`;
 }
 
-function onFinished({ ok, error }) {
-  setBusy(false);
-  setTimeout(() => (state.verifyOnly = false), 0);
+function onFinished({ ok, error, report }) {
+  const job = state.job;
   const total = formatDuration((Date.now() - state.startedAt) / 1000);
-  if (ok && state.verifyOnly) showMessage(`Clé identique à l'image ✔ (${total})`, "ok");
-  else if (ok) showMessage(`Clé prête ✔ (${total})`, "ok");
-  else showMessage(error, "error");
+  setBusy(false);
+  state.job = null;
+  if (!ok) showMessage(error, "error");
+  else if (job === "diag") {
+    renderDiag(report);
+    showMessage(`Test terminé (${total}). La clé est vide : formate-la ou écris une image.`, "");
+  } else if (job === "verify") showMessage(`Clé identique à l'image ✔ (${total})`, "ok");
+  else showMessage(`Clé prête ✔ (${total}) — tu peux la retirer.`, "ok");
   refreshDrives();
 }
 
@@ -221,8 +297,14 @@ for (const tab of document.querySelectorAll(".tab")) {
   tab.addEventListener("click", () => {
     if (state.busy) return;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-    $("tab-write").hidden = tab.dataset.tab !== "write";
-    $("tab-soon").hidden = tab.dataset.tab !== "soon";
+    state.tab = tab.dataset.tab;
+    $("tab-write").hidden = state.tab !== "write";
+    $("tab-diag").hidden = state.tab !== "diag";
+    $("tab-soon").hidden = state.tab !== "soon";
+    $("drive-section").hidden = state.tab === "soon";
+    $("actions").hidden = state.tab === "soon";
+    showMessage("");
+    updateStart();
   });
 }
 
