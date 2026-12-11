@@ -102,6 +102,7 @@ function updateStart() {
   let reason = "";
   if (state.image && d && state.image.size > d.size) reason = "L'image est plus grande que la clé.";
   $("start").disabled = state.busy || !d || !state.image || !!reason;
+  $("verify-only").disabled = $("start").disabled;
   if (reason) showMessage(reason, "error");
 }
 
@@ -144,12 +145,27 @@ async function start() {
   }
 }
 
+async function verifyOnly() {
+  const d = selectedDrive();
+  if (!d || !state.image) return;
+  const { label, sizeText, ...drive } = d;
+  setBusy(true);
+  showMessage("");
+  state.verifyOnly = true;
+  try {
+    await invoke("start_verify", { drive, image: state.image.path });
+  } catch (e) {
+    setBusy(false);
+    showMessage(String(e), "error");
+  }
+}
+
 function setBusy(busy) {
   state.busy = busy;
   state.startedAt = Date.now();
   $("progress-box").hidden = !busy;
   $("cancel").hidden = !busy;
-  for (const id of ["drive", "refresh", "browse", "image-clear", "verify"]) $(id).disabled = busy;
+  for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only"]) $(id).disabled = busy;
   if (busy) {
     $("bar").style.width = "0%";
     $("status").textContent = "Préparation…";
@@ -185,8 +201,10 @@ function onProgress({ phase, done, total }) {
 
 function onFinished({ ok, error }) {
   setBusy(false);
+  setTimeout(() => (state.verifyOnly = false), 0);
   const total = formatDuration((Date.now() - state.startedAt) / 1000);
-  if (ok) showMessage(`Clé prête ✔ (${total})`, "ok");
+  if (ok && state.verifyOnly) showMessage(`Clé identique à l'image ✔ (${total})`, "ok");
+  else if (ok) showMessage(`Clé prête ✔ (${total})`, "ok");
   else showMessage(error, "error");
   refreshDrives();
 }
@@ -221,6 +239,7 @@ $("drive").addEventListener("change", updateStart);
 $("browse").addEventListener("click", browse);
 $("image-clear").addEventListener("click", clearImage);
 $("start").addEventListener("click", start);
+$("verify-only").addEventListener("click", verifyOnly);
 $("cancel").addEventListener("click", () => invoke("cancel_write"));
 
 listen("write-progress", (e) => onProgress(e.payload));

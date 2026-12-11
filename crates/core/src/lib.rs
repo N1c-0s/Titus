@@ -14,4 +14,4 @@ mod win;
 
 pub use devices::{list_usb_drives, UsbDrive};
 pub use error::{Error, Result};
-pub use writer::{write_image, Phase, Progress, WriteOptions};
+pub use writer::{verify_image, write_image, Phase, Progress, WriteOptions};

@@ -1,7 +1,7 @@
 // Pas de console noire en version finale.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use titus_core::{devices::human_size, list_usb_drives, write_image, Phase, UsbDrive, WriteOptions};
+use titus_core::{devices::human_size, list_usb_drives, verify_image, write_image, Phase, Progress, UsbDrive, WriteOptions};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,16 +82,14 @@ fn image_info(path: String) -> Result<ImageInfo, String> {
     })
 }
 
-#[tauri::command]
-fn start_write(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    drive: UsbDrive,
-    image: String,
-    verify: bool,
-) -> Result<(), String> {
+/// Lance une opération longue dans un thread, avec progression et fin
+/// envoyées à l'interface sous forme d'événements.
+fn run_job<F>(app: AppHandle, state: &AppState, job: F) -> Result<(), String>
+where
+    F: FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> titus_core::Result<()> + Send + 'static,
+{
     if state.busy.swap(true, Ordering::SeqCst) {
-        return Err("une écriture est déjà en cours".into());
+        return Err("une opération est déjà en cours".into());
     }
     state.cancel.store(false, Ordering::SeqCst);
     let cancel = state.cancel.clone();
@@ -100,7 +98,7 @@ fn start_write(
     std::thread::spawn(move || {
         let mut last_emit = Instant::now() - Duration::from_secs(1);
         let mut last_phase = None;
-        let result = write_image(&drive, std::path::Path::new(&image), WriteOptions { verify }, &cancel, |p| {
+        let mut emit = |p: Progress| {
             // Limite à ~5 événements par seconde, sauf changement de phase.
             let phase_changed = last_phase != Some(p.phase);
             if phase_changed || p.phase == Phase::Done || last_emit.elapsed() >= Duration::from_millis(200) {
@@ -108,7 +106,8 @@ fn start_write(
                 last_emit = Instant::now();
                 last_phase = Some(p.phase);
             }
-        });
+        };
+        let result = job(&cancel, &mut emit);
         busy.store(false, Ordering::SeqCst);
         let msg = match result {
             Ok(()) => Finished { ok: true, error: None },
@@ -120,6 +119,26 @@ fn start_write(
 }
 
 #[tauri::command]
+fn start_write(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    drive: UsbDrive,
+    image: String,
+    verify: bool,
+) -> Result<(), String> {
+    run_job(app, &state, move |cancel, emit| {
+        write_image(&drive, std::path::Path::new(&image), WriteOptions { verify }, cancel, |p| emit(p))
+    })
+}
+
+#[tauri::command]
+fn start_verify(app: AppHandle, state: State<'_, AppState>, drive: UsbDrive, image: String) -> Result<(), String> {
+    run_job(app, &state, move |cancel, emit| {
+        verify_image(&drive, std::path::Path::new(&image), cancel, |p| emit(p))
+    })
+}
+
+#[tauri::command]
 fn cancel_write(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
 }
@@ -128,7 +147,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![list_drives, disk_report, image_info, start_write, cancel_write])
+        .invoke_handler(tauri::generate_handler![list_drives, disk_report, image_info, start_write, start_verify, cancel_write])
         .run(tauri::generate_context!())
         .expect("impossible de lancer Titus");
 }

@@ -252,6 +252,25 @@ pub fn compare<R1: Read, R2: Read>(
     Ok(m)
 }
 
+/// Erreur si la relecture diffère (hors signature de disque Windows).
+pub fn check_mismatch(m: &Mismatch) -> Result<()> {
+    if m.bytes > 0 && !m.only_disk_signature() {
+        return Err(Error::VerifyMismatch(m.describe()));
+    }
+    Ok(())
+}
+
+/// Compare la clé à l'image SANS rien écrire. Sert à vérifier une clé
+/// préparée par un autre outil (Rufus…) ou à relire deux fois la même clé.
+pub fn verify_image(
+    expected: &UsbDrive,
+    image: &Path,
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(Progress),
+) -> Result<()> {
+    imp::verify_image(expected, image, cancel, on_progress)
+}
+
 /// Écrit `image` sur la clé `expected`, puis vérifie si demandé.
 ///
 /// La clé est ré-identifiée juste avant l'écriture : si elle a été
@@ -350,14 +369,40 @@ mod imp {
             let m = compare(&mut src, &mut disk, len, sector, buf.as_mut_slice(), cancel, |d| {
                 on_progress(Progress { phase: Phase::Verifying, done: d, total: len })
             })?;
-            if m.bytes > 0 && !m.only_disk_signature() {
-                return Err(Error::VerifyMismatch(m.describe()));
-            }
+            check_mismatch(&m)?;
         }
 
         // 6. Rendre la main à Windows et lui faire relire la clé.
         drop(volumes);
         let _ = ioctl(&disk, IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
+        on_progress(Progress { phase: Phase::Done, done: len, total: len });
+        Ok(())
+    }
+
+    pub fn verify_image(
+        expected: &UsbDrive,
+        image: &Path,
+        cancel: &AtomicBool,
+        mut on_progress: impl FnMut(Progress),
+    ) -> Result<()> {
+        on_progress(Progress { phase: Phase::Preparing, done: 0, total: 0 });
+        let current = devices::find(expected.index)?.ok_or(Error::DriveNotFound(expected.index))?;
+        if !current.same_identity(expected) {
+            return Err(Error::DriveChanged);
+        }
+        let mut src = File::open(image)?;
+        let len = src.metadata()?.len();
+        if len > current.size {
+            return Err(Error::ImageTooLarge { image: len, drive: current.size });
+        }
+        // Lecture seule, sans cache : on lit vraiment la mémoire flash.
+        let mut disk = open_read_flags(&current.path, FILE_FLAG_NO_BUFFERING)?;
+        let sector = current.sector_size as usize;
+        let mut buf = AlignedBuf::new(CHUNK, sector.max(4096));
+        let m = compare(&mut src, &mut disk, len, sector, buf.as_mut_slice(), cancel, |d| {
+            on_progress(Progress { phase: Phase::Verifying, done: d, total: len })
+        })?;
+        check_mismatch(&m)?;
         on_progress(Progress { phase: Phase::Done, done: len, total: len });
         Ok(())
     }
@@ -386,6 +431,15 @@ mod imp {
         _expected: &UsbDrive,
         _image: &Path,
         _opts: WriteOptions,
+        _cancel: &AtomicBool,
+        _on_progress: impl FnMut(Progress),
+    ) -> Result<()> {
+        Err(Error::Unsupported)
+    }
+
+    pub fn verify_image(
+        _expected: &UsbDrive,
+        _image: &Path,
         _cancel: &AtomicBool,
         _on_progress: impl FnMut(Progress),
     ) -> Result<()> {
