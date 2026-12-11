@@ -31,6 +31,9 @@ struct ImageInfo {
     name: String,
     size: u64,
     size_text: String,
+    boot: titus_core::iso::BootInfo,
+    dd_bootable: bool,
+    verdict: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -66,7 +69,17 @@ fn image_info(path: String) -> Result<ImageInfo, String> {
         return Err("ce n'est pas un fichier".into());
     }
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(ImageInfo { path, name, size: meta.len(), size_text: human_size(meta.len()) })
+    let mut f = std::fs::File::open(&p).map_err(|e| format!("fichier illisible : {e}"))?;
+    let boot = titus_core::iso::analyze(&mut f).map_err(|e| format!("analyse impossible : {e}"))?;
+    Ok(ImageInfo {
+        path,
+        name,
+        size: meta.len(),
+        size_text: human_size(meta.len()),
+        dd_bootable: boot.dd_bootable(),
+        verdict: boot.verdict(),
+        boot,
+    })
 }
 
 #[tauri::command]

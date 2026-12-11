@@ -118,3 +118,7 @@ footer { margin-top: auto; }
   overflow: auto;
   margin: 0 0 8px;
 }
+
+.boot { font-size: 13px; margin-top: 4px; }
+.boot.good { color: var(--ok); }
+.boot.bad { color: var(--danger); font-weight: 600; }

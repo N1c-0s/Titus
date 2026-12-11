@@ -6,6 +6,7 @@
 pub mod devices;
 pub mod error;
 pub mod hash;
+pub mod iso;
 pub mod writer;
 
 #[cfg(windows)]

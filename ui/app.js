@@ -69,6 +69,8 @@ async function setImage(path) {
     state.image = await invoke("image_info", { path });
     $("image-name").textContent = state.image.name;
     $("image-size").textContent = state.image.sizeText;
+    $("image-boot").textContent = state.image.verdict;
+    $("image-boot").className = "boot " + (state.image.ddBootable ? "good" : "bad");
     $("image-empty").hidden = true;
     $("image-chosen").hidden = false;
     showMessage("");
@@ -106,6 +108,14 @@ function updateStart() {
 async function start() {
   const d = selectedDrive();
   if (!d || !state.image) return;
+
+  if (!state.image.ddBootable) {
+    const anyway = await ask(
+      `${state.image.verdict}\n\nÉcrire quand même ?`,
+      { title: "Cette image ne démarrera sans doute pas", kind: "warning", okLabel: "Écrire quand même", cancelLabel: "Annuler" },
+    );
+    if (!anyway) return;
+  }
 
   const sure = await ask(
     `Toutes les données de « ${d.label} » vont être effacées.\n\nContinuer ?`,
