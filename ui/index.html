@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Titus</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>Titus</h1>
+    <nav>
+      <button class="tab active" data-tab="write">Écrire</button>
+      <button class="tab" data-tab="soon" title="Jalon 4">Multiboot</button>
+      <button class="tab" data-tab="soon" title="Jalon 3">Catalogue</button>
+      <button class="tab" data-tab="soon" title="Jalon 5">Diagnostic</button>
+    </nav>
+  </header>
+
+  <main id="tab-write">
+    <section>
+      <label for="drive">Clé USB</label>
+      <div class="row">
+        <select id="drive"></select>
+        <button id="refresh" class="icon" title="Actualiser">⟳</button>
+      </div>
+      <p id="drive-hint" class="hint"></p>
+    </section>
+
+    <section>
+      <label>Image (ISO ou IMG)</label>
+      <div id="drop" class="drop">
+        <div id="image-empty">
+          Glisse une image ici<br /><small>ou</small><br />
+          <button id="browse">Parcourir…</button>
+        </div>
+        <div id="image-chosen" hidden>
+          <strong id="image-name"></strong>
+          <span id="image-size" class="hint"></span>
+          <button id="image-clear" class="link">Changer</button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <label class="check"><input type="checkbox" id="verify" checked /> Vérifier après écriture (SHA-256)</label>
+    </section>
+
+    <section id="progress-box" hidden>
+      <div class="progress"><div id="bar"></div></div>
+      <p id="status" class="hint"></p>
+    </section>
+
+    <footer>
+      <p id="message" role="status"></p>
+      <div class="row end">
+        <button id="cancel" hidden>Annuler</button>
+        <button id="start" class="primary" disabled>Démarrer</button>
+      </div>
+    </footer>
+  </main>
+
+  <main id="tab-soon" hidden>
+    <p class="soon">Cette fonction arrive dans un prochain jalon.<br />Voir la feuille de route du projet.</p>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[package]
+name = "titus-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cœur de Titus : détection des clés USB, écriture d'images, vérification"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "1"
+
+# Les quelques appels Win32 nécessaires (DeviceIoControl) sont déclarés
+# directement dans src/win.rs : pas de dépendance lourde, pas de surprise
+# entre versions du crate `windows`.
+
+[dev-dependencies]
+tempfile = "3"

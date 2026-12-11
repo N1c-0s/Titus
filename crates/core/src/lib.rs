@@ -1,0 +1,16 @@
+//! Cœur de Titus.
+//!
+//! Ce crate ne dépend pas de Tauri : il peut être testé seul et réutilisé
+//! plus tard par une version en ligne de commande.
+
+pub mod devices;
+pub mod error;
+pub mod hash;
+pub mod writer;
+
+#[cfg(windows)]
+mod win;
+
+pub use devices::{list_usb_drives, UsbDrive};
+pub use error::{Error, Result};
+pub use writer::{write_image, Phase, Progress, WriteOptions};
