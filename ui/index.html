@@ -50,7 +50,28 @@
           </div>
         </div>
       </section>
-      <section>
+      <section id="write-mode-section">
+        <label>Mode d'écriture</label>
+        <label class="radio"><input type="radio" name="wmode" value="dd" checked />
+          <span><strong>Image telle quelle (DD)</strong> — pour les ISO Linux hybrides et les .img. Copie exacte.</span></label>
+        <label class="radio"><input type="radio" name="wmode" value="win" />
+          <span><strong>Windows (fichiers)</strong> — pour installer Windows. Partitionne et copie les fichiers.</span></label>
+      </section>
+
+      <section id="win-options" hidden>
+        <label>Schéma de partition</label>
+        <div class="seg" id="seg-scheme">
+          <label class="radio"><input type="radio" name="scheme" value="gpt" checked /> <span><strong>GPT (UEFI)</strong> — PC récents</span></label>
+          <label class="radio"><input type="radio" name="scheme" value="mbr" /> <span><strong>MBR (BIOS/Legacy)</strong> — PC anciens, compatibilité maximale</span></label>
+        </div>
+        <label style="margin-top:12px">Système de fichiers</label>
+        <div class="seg" id="seg-fs">
+          <label class="radio"><input type="radio" name="fs" value="fat32" checked /> <span><strong>FAT32</strong> — démarre en UEFI partout (découpe les gros fichiers)</span></label>
+          <label class="radio"><input type="radio" name="fs" value="ntfs" /> <span><strong>NTFS</strong> — accepte les gros fichiers, idéal en BIOS</span></label>
+        </div>
+      </section>
+
+      <section id="verify-section">
         <label class="check"><input type="checkbox" id="verify" checked /> Vérifier après écriture</label>
       </section>
     </div>

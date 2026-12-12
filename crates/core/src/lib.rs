@@ -10,6 +10,7 @@ pub mod error;
 pub mod hash;
 pub mod iso;
 pub mod multiboot;
+pub mod winwrite;
 pub mod writer;
 
 #[cfg(windows)]

@@ -117,7 +117,8 @@ function updateStart() {
     return;
   }
   $("start").textContent = "Démarrer";
-  $("verify-only").hidden = false;
+  const win = writeMode() === "win";
+  $("verify-only").hidden = win; // la vérification séparée ne vaut que pour le mode DD
   let reason = "";
   if (state.image && d && state.image.size > d.size) reason = "L'image est plus grande que la clé.";
   $("start").disabled = state.busy || !d || !state.image || !!reason;
@@ -152,10 +153,25 @@ async function launch(job, command, args) {
   }
 }
 
+function writeMode() {
+  const el = document.querySelector('input[name="wmode"]:checked');
+  return el ? el.value : "dd";
+}
+
+function syncWriteMode() {
+  const win = writeMode() === "win";
+  $("win-options").hidden = !win;
+  // La vérification n'a de sens qu'en mode DD (copie exacte).
+  $("verify-section").hidden = win;
+  updateStart();
+}
+
 async function start() {
   if (state.tab === "diag") return startDiag();
   const d = selectedDrive();
   if (!d || !state.image) return;
+
+  if (writeMode() === "win") return startWinWrite(d);
 
   if (!state.image.ddBootable) {
     const anyway = await ask(
@@ -180,6 +196,20 @@ async function verifyOnly() {
   const d = selectedDrive();
   if (!d || !state.image) return;
   launch("verify", "start_verify", { drive: driveForCore(d), image: state.image.path });
+}
+
+async function startWinWrite(d) {
+  const scheme = document.querySelector('input[name="scheme"]:checked').value;
+  const fs = document.querySelector('input[name="fs"]:checked').value;
+
+  const sure = await ask(
+    `Mode Windows : la clé « ${d.label} » va être repartitionnée en ${scheme.toUpperCase()} / ${fs.toUpperCase()} et tout son contenu effacé.\n\nContinuer ?`,
+    { title: "Préparer une clé Windows ?", kind: "warning", okLabel: "Effacer et écrire", cancelLabel: "Annuler" },
+  );
+  if (!sure) return;
+  if (!(await confirmBigDrive(d))) return;
+
+  launch("winwrite", "start_win_write", { drive: driveForCore(d), image: state.image.path, scheme, filesystem: fs });
 }
 
 // ---------- Diagnostic ----------
@@ -373,7 +403,8 @@ function setBusy(busy) {
   $("cancel").hidden = !busy;
   for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only", "prep-ventoy", "mb-pick", "mb-add", "dl-pick", "dl-go"])
     $(id).disabled = busy;
-  document.querySelectorAll('input[name="mode"]').forEach((r) => (r.disabled = busy));
+  document.querySelectorAll('input[name="mode"], input[name="wmode"], input[name="scheme"], input[name="fs"]')
+    .forEach((r) => (r.disabled = busy));
   if (busy) {
     $("bar").style.width = "0%";
     $("status").textContent = "Préparation…";
@@ -407,7 +438,9 @@ function onProgress({ phase, done, total }) {
         ? { preparing: "Préparation", writing: "Copie sur la clé", verifying: "Vérification", done: "Terminé" }
         : state.job === "download"
           ? { preparing: "Connexion", writing: "Téléchargement", verifying: "Vérification", done: "Terminé" }
-          : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
+          : state.job === "winwrite"
+            ? { preparing: "Partitionnement", writing: "Copie des fichiers", verifying: "Finition", done: "Terminé" }
+            : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
   const label = labels[phase];
   $("status").textContent =
     phase === "writing" || phase === "verifying"
@@ -432,6 +465,8 @@ function onFinished({ ok, error, report }) {
   } else if (job === "download") {
     showMessage(`Téléchargement terminé et vérifié ✔ (${total})`, "ok");
     return;
+  } else if (job === "winwrite") {
+    showMessage(`Clé Windows prête ✔ (${total}) — teste-la au démarrage.`, "ok");
   } else showMessage(`Clé prête ✔ (${total}) — tu peux la retirer.`, "ok");
   refreshDrives();
 }
@@ -484,6 +519,7 @@ $("mb-add").addEventListener("click", addIso);
 $("dl-pick").addEventListener("click", pickDlFolder);
 $("dl-url").addEventListener("input", updateDl);
 $("dl-go").addEventListener("click", startDownload);
+document.querySelectorAll('input[name="wmode"]').forEach((r) => r.addEventListener("change", syncWriteMode));
 
 listen("write-progress", (e) => onProgress(e.payload));
 listen("write-finished", (e) => onFinished(e.payload));
@@ -502,5 +538,6 @@ getCurrentWebview().onDragDropEvent((e) => {
 });
 
 // Détection à chaud : on resonde les clés toutes les 2 secondes.
+syncWriteMode();
 refreshDrives();
 setInterval(refreshDrives, 2000);

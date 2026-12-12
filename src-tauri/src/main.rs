@@ -145,6 +145,22 @@ fn start_verify(app: AppHandle, state: State<'_, AppState>, drive: UsbDrive, ima
 }
 
 #[tauri::command]
+fn start_win_write(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    drive: UsbDrive,
+    image: String,
+    scheme: titus_core::winwrite::Scheme,
+    filesystem: titus_core::winwrite::FileSystem,
+) -> Result<(), String> {
+    let opts = titus_core::winwrite::WinWriteOptions { scheme, filesystem };
+    run_job(app, &state, move |cancel, emit| {
+        titus_core::winwrite::write_windows(&drive, std::path::Path::new(&image), opts, cancel, |p| emit(p))
+            .map(|_| None)
+    })
+}
+
+#[tauri::command]
 fn start_diag(app: AppHandle, state: State<'_, AppState>, drive: UsbDrive, mode: DiagMode) -> Result<(), String> {
     run_job(app, &state, move |cancel, emit| {
         let report = diagnose(&drive, mode, cancel, |p| emit(p))?;
@@ -316,7 +332,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            list_drives, disk_report, image_info, start_write, start_verify, start_diag,
+            list_drives, disk_report, image_info, start_write, start_verify, start_win_write, start_diag,
             list_isos, remove_iso, start_add_iso, launch_ventoy,
             catalog_list, open_page, start_download, cancel_write
         ])
