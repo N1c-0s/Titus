@@ -134,3 +134,12 @@ label.radio input { margin-top: 4px; }
 #diag-table { border-collapse: collapse; width: 100%; font-size: 13px; }
 #diag-table td { padding: 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 #diag-table td:first-child { color: var(--muted); width: 45%; }
+
+#mb-folder { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
+#mb-list { list-style: none; padding: 0; margin: 12px 0; }
+#mb-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+#mb-list li .name { word-break: break-all; }
+#mb-list li .size { color: var(--muted); white-space: nowrap; }
+#mb-list .empty { color: var(--muted); border: 0; }
+button.primary-light { background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-color: var(--accent); color: var(--accent); }
+.del { border: 0; background: none; color: var(--danger); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 4px; }

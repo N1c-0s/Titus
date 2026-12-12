@@ -8,6 +8,7 @@ pub mod diag;
 pub mod error;
 pub mod hash;
 pub mod iso;
+pub mod multiboot;
 pub mod writer;
 
 #[cfg(windows)]

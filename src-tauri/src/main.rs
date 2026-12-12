@@ -152,6 +152,60 @@ fn start_diag(app: AppHandle, state: State<'_, AppState>, drive: UsbDrive, mode:
     })
 }
 
+// ---------- Multiboot ----------
+
+#[tauri::command]
+fn list_isos(folder: String) -> Result<Vec<titus_core::multiboot::IsoEntry>, String> {
+    titus_core::multiboot::list_isos(std::path::Path::new(&folder)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_iso(folder: String, name: String) -> Result<(), String> {
+    titus_core::multiboot::remove_iso(std::path::Path::new(&folder), &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_add_iso(app: AppHandle, state: State<'_, AppState>, folder: String, image: String) -> Result<(), String> {
+    run_job(app, &state, move |cancel, emit| {
+        titus_core::multiboot::add_iso(
+            std::path::Path::new(&image),
+            std::path::Path::new(&folder),
+            cancel,
+            |p| emit(p),
+        )
+        .map(|_| None)
+    })
+}
+
+/// Lance l'installeur officiel de Ventoy s'il est posé à côté de Titus
+/// (dossier `ventoy\Ventoy2Disk.exe`), sinon ouvre le site de Ventoy.
+/// Titus ne prépare pas la clé lui-même : il s'appuie sur l'outil vérifié
+/// de Ventoy, qui a sa propre confirmation avant d'effacer le disque.
+#[tauri::command]
+fn launch_ventoy() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let dir = exe.parent().ok_or("dossier introuvable")?.join("ventoy");
+        for name in ["Ventoy2Disk.exe", "Ventoy2Disk_X64.exe"] {
+            let p = dir.join(name);
+            if p.exists() {
+                Command::new(&p).current_dir(&dir).spawn().map_err(|e| e.to_string())?;
+                return Ok("Ventoy lancé : choisis ta clé puis Install.".into());
+            }
+        }
+        Command::new("cmd").args(["/C", "start", "", "https://www.ventoy.net/en/download.html"])
+            .spawn().map_err(|e| e.to_string())?;
+        Err("Ventoy n'est pas installé à côté de Titus. J'ai ouvert son site : \
+             télécharge-le, mets le dossier « ventoy » à côté de titus.exe, et réessaie.".into())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Disponible uniquement sous Windows.".into())
+    }
+}
+
 #[tauri::command]
 fn cancel_write(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
@@ -161,7 +215,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![list_drives, disk_report, image_info, start_write, start_verify, start_diag, cancel_write])
+        .invoke_handler(tauri::generate_handler![
+            list_drives, disk_report, image_info, start_write, start_verify, start_diag,
+            list_isos, remove_iso, start_add_iso, launch_ventoy, cancel_write
+        ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer Titus");
 }

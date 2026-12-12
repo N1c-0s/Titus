@@ -11,7 +11,7 @@
     <h1>Titus</h1>
     <nav>
       <button class="tab active" data-tab="write">Écrire</button>
-      <button class="tab" data-tab="soon" title="Jalon 4">Multiboot</button>
+      <button class="tab" data-tab="multiboot">Multiboot</button>
       <button class="tab" data-tab="soon" title="Jalon 3">Catalogue</button>
       <button class="tab" data-tab="diag">Diagnostic</button>
     </nav>
@@ -70,6 +70,27 @@
       <section id="diag-result" hidden>
         <p id="diag-verdict"></p>
         <table id="diag-table"></table>
+      </section>
+    </div>
+
+    <!-- Onglet Multiboot -->
+    <div id="tab-multiboot" class="tab-body" hidden>
+      <section>
+        <label>1. Préparer la clé (une seule fois)</label>
+        <p class="hint">Titus s'appuie sur Ventoy pour le menu de démarrage. Prépare la clé une fois ; ensuite, ajoute autant d'ISO que tu veux sans réécrire.</p>
+        <button id="prep-ventoy">Préparer avec Ventoy…</button>
+      </section>
+      <section>
+        <label>2. Gérer les ISO de la clé</label>
+        <p class="hint">Choisis la partition « Ventoy » de la clé (son lecteur, ex. E:). Titus y copie les ISO et vérifie chaque copie.</p>
+        <div class="row">
+          <input id="mb-folder" type="text" placeholder="Aucune partition choisie" readonly />
+          <button id="mb-pick">Choisir…</button>
+        </div>
+        <div id="mb-list-box" hidden>
+          <ul id="mb-list"></ul>
+          <button id="mb-add" class="primary-light">+ Ajouter une ISO</button>
+        </div>
       </section>
     </div>
 

@@ -16,8 +16,9 @@ const state = {
   image: null, // { path, name, size, sizeText }
   busy: false,
   startedAt: 0,
-  tab: "write", // "write" | "diag" | "soon"
-  job: null, // "write" | "verify" | "diag"
+  tab: "write", // "write" | "multiboot" | "diag" | "soon"
+  job: null, // "write" | "verify" | "diag" | "addiso"
+  mbFolder: null, // partition Ventoy choisie
 };
 
 // ---------- Clés USB ----------
@@ -101,6 +102,13 @@ async function browse() {
 
 function updateStart() {
   const d = selectedDrive();
+  if (state.tab === "multiboot") {
+    // Les actions du multiboot sont dans l'onglet ; le pied ne sert qu'au message.
+    $("start").hidden = true;
+    $("verify-only").hidden = true;
+    return;
+  }
+  $("start").hidden = false;
   if (state.tab === "diag") {
     $("start").textContent = "Lancer le test";
     $("start").disabled = state.busy || !d;
@@ -227,12 +235,90 @@ function renderDiag(r) {
   $("diag-result").hidden = false;
 }
 
+// ---------- Multiboot ----------
+
+async function prepVentoy() {
+  try {
+    const msg = await invoke("launch_ventoy");
+    showMessage(msg, "ok");
+  } catch (e) {
+    showMessage(String(e), "error");
+  }
+}
+
+async function pickMbFolder() {
+  const folder = await open({ directory: true, multiple: false });
+  if (!folder) return;
+  state.mbFolder = folder;
+  $("mb-folder").value = folder;
+  $("mb-list-box").hidden = false;
+  refreshIsos();
+}
+
+async function refreshIsos() {
+  if (!state.mbFolder) return;
+  let isos = [];
+  try {
+    isos = await invoke("list_isos", { folder: state.mbFolder });
+  } catch (e) {
+    showMessage(String(e), "error");
+  }
+  const ul = $("mb-list");
+  ul.innerHTML = "";
+  if (isos.length === 0) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "Aucune ISO sur cette clé pour l'instant.";
+    ul.append(li);
+  }
+  for (const iso of isos) {
+    const li = document.createElement("li");
+    const left = document.createElement("span");
+    left.className = "name";
+    left.textContent = iso.name;
+    const size = document.createElement("span");
+    size.className = "size";
+    size.textContent = iso.sizeText;
+    const del = document.createElement("button");
+    del.className = "del";
+    del.textContent = "🗑";
+    del.title = "Retirer de la clé";
+    del.onclick = () => removeIso(iso.name);
+    const right = document.createElement("span");
+    right.append(size, del);
+    li.append(left, right);
+    ul.append(li);
+  }
+}
+
+async function removeIso(name) {
+  if (state.busy) return;
+  const sure = await ask(`Retirer « ${name} » de la clé ?`, {
+    title: "Retirer l'ISO", kind: "warning", okLabel: "Retirer", cancelLabel: "Annuler",
+  });
+  if (!sure) return;
+  try {
+    await invoke("remove_iso", { folder: state.mbFolder, name });
+    refreshIsos();
+  } catch (e) {
+    showMessage(String(e), "error");
+  }
+}
+
+async function addIso() {
+  if (!state.mbFolder) return;
+  const path = await open({ multiple: false, filters: [{ name: "Images ISO", extensions: ["iso"] }] });
+  if (!path) return;
+  launch("addiso", "start_add_iso", { folder: state.mbFolder, image: path });
+}
+
 function setBusy(busy) {
   state.busy = busy;
   state.startedAt = Date.now();
   $("progress-box").hidden = !busy;
   $("cancel").hidden = !busy;
-  for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only"]) $(id).disabled = busy;
+  for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only", "prep-ventoy", "mb-pick", "mb-add"])
+    $(id).disabled = busy;
   document.querySelectorAll('input[name="mode"]').forEach((r) => (r.disabled = busy));
   if (busy) {
     $("bar").style.width = "0%";
@@ -263,7 +349,9 @@ function onProgress({ phase, done, total }) {
   const labels =
     state.job === "diag"
       ? { preparing: "Préparation", writing: "Écriture des blocs de test", verifying: "Relecture", done: "Terminé" }
-      : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
+      : state.job === "addiso"
+        ? { preparing: "Préparation", writing: "Copie sur la clé", verifying: "Vérification", done: "Terminé" }
+        : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
   const label = labels[phase];
   $("status").textContent =
     phase === "writing" || phase === "verifying"
@@ -281,7 +369,11 @@ function onFinished({ ok, error, report }) {
     renderDiag(report);
     showMessage(`Test terminé (${total}). La clé est vide : formate-la ou écris une image.`, "");
   } else if (job === "verify") showMessage(`Clé identique à l'image ✔ (${total})`, "ok");
-  else showMessage(`Clé prête ✔ (${total}) — tu peux la retirer.`, "ok");
+  else if (job === "addiso") {
+    showMessage(`ISO ajoutée et vérifiée ✔ (${total})`, "ok");
+    refreshIsos();
+    return;
+  } else showMessage(`Clé prête ✔ (${total}) — tu peux la retirer.`, "ok");
   refreshDrives();
 }
 
@@ -299,9 +391,11 @@ for (const tab of document.querySelectorAll(".tab")) {
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
     state.tab = tab.dataset.tab;
     $("tab-write").hidden = state.tab !== "write";
+    $("tab-multiboot").hidden = state.tab !== "multiboot";
     $("tab-diag").hidden = state.tab !== "diag";
     $("tab-soon").hidden = state.tab !== "soon";
-    $("drive-section").hidden = state.tab === "soon";
+    // Le choix de clé sert à Écrire et Diagnostic ; le multiboot a son propre flux.
+    $("drive-section").hidden = state.tab === "soon" || state.tab === "multiboot";
     $("actions").hidden = state.tab === "soon";
     showMessage("");
     updateStart();
@@ -323,6 +417,9 @@ $("image-clear").addEventListener("click", clearImage);
 $("start").addEventListener("click", start);
 $("verify-only").addEventListener("click", verifyOnly);
 $("cancel").addEventListener("click", () => invoke("cancel_write"));
+$("prep-ventoy").addEventListener("click", prepVentoy);
+$("mb-pick").addEventListener("click", pickMbFolder);
+$("mb-add").addEventListener("click", addIso);
 
 listen("write-progress", (e) => onProgress(e.payload));
 listen("write-finished", (e) => onFinished(e.payload));
