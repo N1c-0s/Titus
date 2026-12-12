@@ -8,6 +8,7 @@ description = "Cœur de Titus : détection des clés USB, écriture d'images, v�
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
+serde_json = "1"
 thiserror = "1"
 
 # Les quelques appels Win32 nécessaires (DeviceIoControl) sont déclarés

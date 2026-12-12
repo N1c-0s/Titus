@@ -102,10 +102,11 @@ async function browse() {
 
 function updateStart() {
   const d = selectedDrive();
-  if (state.tab === "multiboot") {
-    // Les actions du multiboot sont dans l'onglet ; le pied ne sert qu'au message.
+  if (state.tab === "multiboot" || state.tab === "catalog") {
+    // Les actions de ces onglets leur sont propres ; le pied ne sert qu'au message.
     $("start").hidden = true;
     $("verify-only").hidden = true;
+    if (state.tab === "catalog") updateDl();
     return;
   }
   $("start").hidden = false;
@@ -235,6 +236,59 @@ function renderDiag(r) {
   $("diag-result").hidden = false;
 }
 
+// ---------- Catalogue ----------
+
+async function loadCatalog() {
+  let entries = [];
+  try {
+    entries = await invoke("catalog_list");
+  } catch (e) {
+    showMessage(String(e), "error");
+  }
+  const ul = $("cat-list");
+  ul.innerHTML = "";
+  for (const e of entries) {
+    const li = document.createElement("li");
+    const top = document.createElement("div");
+    top.className = "top";
+    const name = document.createElement("span");
+    name.className = "cat-name";
+    name.textContent = e.name;
+    const tag = document.createElement("span");
+    tag.className = "cat-tag";
+    tag.textContent = e.category;
+    top.append(name, tag);
+    const note = document.createElement("p");
+    note.className = "cat-note";
+    note.textContent = e.note;
+    const btn = document.createElement("button");
+    btn.textContent = "Ouvrir la page officielle";
+    btn.onclick = () => invoke("open_page", { url: e.url }).catch((err) => showMessage(String(err), "error"));
+    li.append(top, note, btn);
+    ul.append(li);
+  }
+}
+
+async function pickDlFolder() {
+  const folder = await open({ directory: true, multiple: false });
+  if (!folder) return;
+  $("dl-folder").value = folder;
+  updateDl();
+}
+
+function updateDl() {
+  const ok = $("dl-url").value.startsWith("https://") && $("dl-folder").value;
+  $("dl-go").disabled = state.busy || !ok;
+}
+
+async function startDownload() {
+  const url = $("dl-url").value.trim();
+  const checksumUrl = $("dl-sum").value.trim();
+  const folder = $("dl-folder").value;
+  if (!url.startsWith("https://") || !folder) return;
+  launch("download", "start_download", { url, checksumUrl: checksumUrl || null, folder });
+}
+
 // ---------- Multiboot ----------
 
 async function prepVentoy() {
@@ -317,7 +371,7 @@ function setBusy(busy) {
   state.startedAt = Date.now();
   $("progress-box").hidden = !busy;
   $("cancel").hidden = !busy;
-  for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only", "prep-ventoy", "mb-pick", "mb-add"])
+  for (const id of ["drive", "refresh", "browse", "image-clear", "verify", "verify-only", "prep-ventoy", "mb-pick", "mb-add", "dl-pick", "dl-go"])
     $(id).disabled = busy;
   document.querySelectorAll('input[name="mode"]').forEach((r) => (r.disabled = busy));
   if (busy) {
@@ -351,7 +405,9 @@ function onProgress({ phase, done, total }) {
       ? { preparing: "Préparation", writing: "Écriture des blocs de test", verifying: "Relecture", done: "Terminé" }
       : state.job === "addiso"
         ? { preparing: "Préparation", writing: "Copie sur la clé", verifying: "Vérification", done: "Terminé" }
-        : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
+        : state.job === "download"
+          ? { preparing: "Connexion", writing: "Téléchargement", verifying: "Vérification", done: "Terminé" }
+          : { preparing: "Préparation", writing: "Écriture", verifying: "Vérification", done: "Terminé" };
   const label = labels[phase];
   $("status").textContent =
     phase === "writing" || phase === "verifying"
@@ -373,6 +429,9 @@ function onFinished({ ok, error, report }) {
     showMessage(`ISO ajoutée et vérifiée ✔ (${total})`, "ok");
     refreshIsos();
     return;
+  } else if (job === "download") {
+    showMessage(`Téléchargement terminé et vérifié ✔ (${total})`, "ok");
+    return;
   } else showMessage(`Clé prête ✔ (${total}) — tu peux la retirer.`, "ok");
   refreshDrives();
 }
@@ -392,11 +451,13 @@ for (const tab of document.querySelectorAll(".tab")) {
     state.tab = tab.dataset.tab;
     $("tab-write").hidden = state.tab !== "write";
     $("tab-multiboot").hidden = state.tab !== "multiboot";
+    $("tab-catalog").hidden = state.tab !== "catalog";
     $("tab-diag").hidden = state.tab !== "diag";
     $("tab-soon").hidden = state.tab !== "soon";
-    // Le choix de clé sert à Écrire et Diagnostic ; le multiboot a son propre flux.
-    $("drive-section").hidden = state.tab === "soon" || state.tab === "multiboot";
+    // Le choix de clé sert à Écrire et Diagnostic ; les autres ont leur propre flux.
+    $("drive-section").hidden = ["soon", "multiboot", "catalog"].includes(state.tab);
     $("actions").hidden = state.tab === "soon";
+    if (state.tab === "catalog" && !$("cat-list").children.length) loadCatalog();
     showMessage("");
     updateStart();
   });
@@ -420,6 +481,9 @@ $("cancel").addEventListener("click", () => invoke("cancel_write"));
 $("prep-ventoy").addEventListener("click", prepVentoy);
 $("mb-pick").addEventListener("click", pickMbFolder);
 $("mb-add").addEventListener("click", addIso);
+$("dl-pick").addEventListener("click", pickDlFolder);
+$("dl-url").addEventListener("input", updateDl);
+$("dl-go").addEventListener("click", startDownload);
 
 listen("write-progress", (e) => onProgress(e.payload));
 listen("write-finished", (e) => onFinished(e.payload));

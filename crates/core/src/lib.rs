@@ -3,6 +3,7 @@
 //! Ce crate ne dépend pas de Tauri : il peut être testé seul et réutilisé
 //! plus tard par une version en ligne de commande.
 
+pub mod catalog;
 pub mod devices;
 pub mod diag;
 pub mod error;

@@ -206,6 +206,106 @@ fn launch_ventoy() -> Result<String, String> {
     }
 }
 
+// ---------- Catalogue ----------
+
+#[tauri::command]
+fn catalog_list() -> Vec<titus_core::catalog::CatalogEntry> {
+    titus_core::catalog::builtin()
+}
+
+/// Ouvre une page (navigateur par défaut).
+#[tauri::command]
+fn open_page(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("adresse refusée".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Télécharge une ISO vers `folder`, puis la vérifie si une URL de somme
+/// est fournie (le fichier de sommes vient de la source officielle).
+#[tauri::command]
+fn start_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    checksum_url: Option<String>,
+    folder: String,
+) -> Result<(), String> {
+    run_job(app, &state, move |cancel, emit| {
+        use std::io::{Read, Write};
+        use titus_core::catalog::{filename_from_url, sha_for, verify_file};
+        use titus_core::Error;
+
+        let filename = filename_from_url(&url);
+        let dst = std::path::Path::new(&folder).join(&filename);
+
+        emit(Progress { phase: Phase::Preparing, done: 0, total: 0 });
+        let resp = ureq::get(&url)
+            .call()
+            .map_err(|e| Error::Os(format!("téléchargement impossible : {e}")))?;
+        let total: u64 = resp
+            .header("Content-Length")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+
+        let mut reader = resp.into_reader();
+        let mut file = std::fs::File::create(&dst)?;
+        let mut buf = vec![0u8; 1 << 20];
+        let mut done = 0u64;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                drop(file);
+                let _ = std::fs::remove_file(&dst);
+                return Err(Error::Cancelled);
+            }
+            let n = reader.read(&mut buf).map_err(Error::Io)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            done += n as u64;
+            emit(Progress { phase: Phase::Writing, done, total });
+        }
+        file.flush()?;
+
+        // Vérification contre le fichier de sommes officiel, si fourni.
+        if let Some(cu) = checksum_url.filter(|s| !s.is_empty()) {
+            let sums = ureq::get(&cu)
+                .call()
+                .map_err(|e| Error::Os(format!("somme de contrôle inaccessible : {e}")))?
+                .into_string()
+                .map_err(|e| Error::Os(e.to_string()))?;
+            match sha_for(&sums, &filename) {
+                Some(hash) => {
+                    let total = std::fs::metadata(&dst)?.len();
+                    let ok = verify_file(&dst, &hash, cancel, |d| {
+                        emit(Progress { phase: Phase::Verifying, done: d, total })
+                    })?;
+                    if !ok {
+                        let _ = std::fs::remove_file(&dst);
+                        return Err(Error::VerifyFailed);
+                    }
+                }
+                None => {
+                    return Err(Error::Os(format!(
+                        "empreinte de {filename} introuvable dans le fichier de sommes : vérifie l'adresse."
+                    )));
+                }
+            }
+        }
+        emit(Progress { phase: Phase::Done, done: total, total });
+        Ok(None)
+    })
+}
+
 #[tauri::command]
 fn cancel_write(state: State<'_, AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
@@ -217,7 +317,8 @@ fn main() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_drives, disk_report, image_info, start_write, start_verify, start_diag,
-            list_isos, remove_iso, start_add_iso, launch_ventoy, cancel_write
+            list_isos, remove_iso, start_add_iso, launch_ventoy,
+            catalog_list, open_page, start_download, cancel_write
         ])
         .run(tauri::generate_context!())
         .expect("impossible de lancer Titus");

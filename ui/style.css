@@ -143,3 +143,12 @@ label.radio input { margin-top: 4px; }
 #mb-list .empty { color: var(--muted); border: 0; }
 button.primary-light { background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-color: var(--accent); color: var(--accent); }
 .del { border: 0; background: none; color: var(--danger); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 4px; }
+
+#cat-list { list-style: none; padding: 0; margin: 10px 0 0; }
+#cat-list li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+#cat-list .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#cat-list .cat-name { font-weight: 600; }
+#cat-list .cat-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+#cat-list .cat-note { color: var(--muted); font-size: 13px; margin: 2px 0 6px; }
+#tab-catalog input[type="text"] { width: 100%; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; margin-bottom: 8px; }
+#dl-folder { margin-bottom: 0; }

@@ -12,7 +12,7 @@
     <nav>
       <button class="tab active" data-tab="write">Écrire</button>
       <button class="tab" data-tab="multiboot">Multiboot</button>
-      <button class="tab" data-tab="soon" title="Jalon 3">Catalogue</button>
+      <button class="tab" data-tab="catalog">Catalogue</button>
       <button class="tab" data-tab="diag">Diagnostic</button>
     </nav>
   </header>
@@ -91,6 +91,26 @@
           <ul id="mb-list"></ul>
           <button id="mb-add" class="primary-light">+ Ajouter une ISO</button>
         </div>
+      </section>
+    </div>
+
+    <!-- Onglet Catalogue -->
+    <div id="tab-catalog" class="tab-body" hidden>
+      <section>
+        <label>Outils recommandés</label>
+        <p class="hint">Sources officielles. « Ouvrir » t'amène à la page de téléchargement, toujours à jour.</p>
+        <ul id="cat-list"></ul>
+      </section>
+      <section>
+        <label>Télécharger une ISO vers la clé</label>
+        <p class="hint">Colle le lien direct de l'ISO depuis la page officielle. Ajoute le lien du fichier de sommes (SHA256SUMS) pour que Titus vérifie automatiquement.</p>
+        <input id="dl-url" type="text" placeholder="https://… /image.iso" />
+        <input id="dl-sum" type="text" placeholder="https://… /SHA256SUMS (facultatif)" />
+        <div class="row">
+          <input id="dl-folder" type="text" placeholder="Dossier de destination (ex. la clé Ventoy)" readonly />
+          <button id="dl-pick">Choisir…</button>
+        </div>
+        <button id="dl-go" class="primary-light" disabled>Télécharger et vérifier</button>
       </section>
     </div>
 
